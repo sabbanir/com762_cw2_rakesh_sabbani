@@ -1,116 +1,87 @@
 import numpy as np
+import matplotlib.pyplot as plt
+import random
+
+# 1. Environment Configuration
+GRID_SIZE = 5
+START_STATE = (1, 0)  # Cell [2, 1] in 0-indexing
+GOAL_STATE = (4, 4)  # Cell [5, 5] in 0-indexing
+JUMP_FROM = (1, 3)  # Cell [2, 4]
+JUMP_TO = (3, 3)  # Cell [4, 4]
+OBSTACLES = [(2, 2), (2, 3), (2, 4), (3, 2)]  # Black cells based on image
+
+ACTIONS = [0, 1, 2, 3]  # 0: North, 1: South, 2: East, 3: West
+ACTION_MAP = {0: (-1, 0), 1: (1, 0), 2: (0, 1), 3: (0, -1)}
+
+# Hyperparameters
+alpha = 0.5  # Learning rate
+gamma = 0.9  # Discount factor
+epsilon = 0.1  # Exploration rate
+episodes = 100
+
+# Initialize Q-table [rows, cols, actions]
+q_table = np.zeros((GRID_SIZE, GRID_SIZE, len(ACTIONS)))
 
 
-class GridWorldEnv:
-    def __init__(self):
-        self.height = 5
-        self.width = 5
+def get_next_state(state, action):
+    # Check for special jump
+    if state == JUMP_FROM:
+        return JUMP_TO, 5
 
-        self.start_state = (1, 0)
-        self.goal_state = (4, 4)
+    row_change, col_change = ACTION_MAP[action]
+    next_state = (state[0] + row_change, state[1] + col_change)
 
-        self.jump_start = (1, 3)
-        self.jump_end = (3, 3)
+    # Boundary and Obstacle check
+    if (0 <= next_state[0] < GRID_SIZE and
+            0 <= next_state[1] < GRID_SIZE and
+            next_state not in OBSTACLES):
 
-        self.obstacles = [(2, 2), (2, 3), (2, 4), (3, 2)]
+        if next_state == GOAL_STATE:
+            return next_state, 10
+        return next_state, -1
 
-        # 0=North, 1=South, 2=East, 3=West
-        self.actions = [0, 1, 2, 3]
-
-    def step(self, state, action):
-        r, c = state
-
-        # Special jump (NOT terminal)
-        if state == self.jump_start:
-            return self.jump_end, 5, False
-
-        if action == 0:  # North
-            nr, nc = max(r - 1, 0), c
-        elif action == 1:  # South
-            nr, nc = min(r + 1, self.height - 1), c
-        elif action == 2:  # East
-            nr, nc = r, min(c + 1, self.width - 1)
-        else:  # West
-            nr, nc = r, max(c - 1, 0)
-
-        if (nr, nc) in self.obstacles:
-            nr, nc = r, c
-
-        if (nr, nc) == self.goal_state:
-            return (nr, nc), 10, True
-
-        return (nr, nc), -1, False
+    return state, -1  # Stay in place if move is invalid
 
 
-def run_q_learning():
-    env = GridWorldEnv()
+# 2. Training Loop
+reward_history = []
+for episode in range(episodes):
+    state = START_STATE
+    total_reward = 0
+    done = False
 
-    # Q-table: 5x5 states, 4 actions
-    q_table = np.zeros((5, 5, 4))
-    v_table = np.zeros((5, 5))
+    while not done:
+        # Epsilon-greedy selection
+        if random.uniform(0, 1) < epsilon:
+            action = random.choice(ACTIONS)
+        else:
+            action = np.argmax(q_table[state[0], state[1]])
 
-    alpha = 0.3
-    gamma = 0.9
-    epsilon = 0.5
+        next_state, reward = get_next_state(state, action)
 
-    episodes = 500
-    reward_history = []
+        # Q-Learning Update
+        old_value = q_table[state[0], state[1], action]
+        next_max = np.max(q_table[next_state[0], next_state[1]])
 
-    for ep in range(episodes):
-        state = env.start_state
-        total_reward = 0
+        # Temporal Difference update
+        q_table[state[0], state[1], action] = old_value + alpha * (reward + gamma * next_max - old_value)
 
-        while True:
-            # epsilon-greedy
-            if np.random.rand() < epsilon:
-                action = np.random.choice(env.actions)
-            else:
-                action = np.argmax(q_table[state[0], state[1]])
+        state = next_state
+        total_reward += reward
 
-            next_state, reward, done = env.step(state, action)
+        if state == GOAL_STATE:
+            done = True
 
-            r, c = state
-            nr, nc = next_state
+    reward_history.append(total_reward)
 
-            # Q-learning update
-            q_table[r, c, action] += alpha * (
-                reward + gamma * np.max(q_table[nr, nc]) - q_table[r, c, action]
-            )
+# 3. Visualisation of State Values V(s)
+state_values = np.max(q_table, axis=2)
 
-            # derive V from Q
-            v_table[r, c] = np.max(q_table[r, c])
-
-            state = next_state
-            total_reward += reward
-
-            if done:
-                break
-
-        reward_history.append(total_reward)
-
-        # epsilon decay
-        epsilon *= 0.995
-
-        # convergence check (fixed)
-        if len(reward_history) >= 30:
-            avg_reward = np.mean(reward_history[-30:])
-            if avg_reward > 6:   # realistic threshold
-                print(f"Converged at episode {ep}, avg reward = {avg_reward:.2f}")
-                break
-
-    print("\nFinal Value Table:")
-    for i in range(5):
-        print("-------------------------------------------")
-        row = ""
-        for j in range(5):
-            if (i, j) in env.obstacles:
-                row += " X ".ljust(8)
-            else:
-                row += str(round(v_table[i, j], 2)).ljust(8)
-        print(row)
-
-    return q_table, v_table
-
-
-if __name__ == "__main__":
-    run_q_learning()
+plt.figure(figsize=(8, 6))
+plt.imshow(state_values, cmap='coolwarm')
+for i in range(GRID_SIZE):
+    for j in range(GRID_SIZE):
+        plt.text(j, i, f'{state_values[i, j]:.1f}', ha='center', va='center', color='black')
+plt.title("State Values V(s) After 100 Episodes")
+plt.colorbar(label='Value')
+plt.show()

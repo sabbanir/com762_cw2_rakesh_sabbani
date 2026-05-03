@@ -112,6 +112,7 @@ for ep in range(episodes):
         )
 
 
+
         state = next_state
         total_reward += reward
 

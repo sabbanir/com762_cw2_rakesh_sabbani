@@ -97,28 +97,53 @@ class Agent:
     def reset(self):
         self.State = State()
 
+    # def play(self, rounds=10):
+    #     for _ in range(rounds):
+    #         self.reset()
+    #
+    #         while not self.State.isEnd:
+    #             action = self.chooseAction()
+    #             current_state = self.State.state
+    #
+    #             next_state_obj = self.takeAction(action)
+    #             next_state = next_state_obj.state
+    #             reward = next_state_obj.giveReward()
+    #
+    #             # ✅ Q-learning update
+    #             self.Q[current_state][action] += self.lr * (
+    #                 reward
+    #                 + self.gamma * max(self.Q[next_state].values())
+    #                 - self.Q[current_state][action]
+    #             )
+    #
+    #             self.State = next_state_obj
+    #             self.State.isEndFunc()
     def play(self, rounds=10):
-        for _ in range(rounds):
-            self.reset()
-
-            while not self.State.isEnd:
+        i = 0
+        while i < rounds:
+            # to the end of game back propagate reward
+            if self.State.isEnd:
+                # back propagate
+                reward = self.State.giveReward()
+                # explicitly assign end state to reward values
+                self.state_values[self.State.state] = reward  # this is optional
+                print("Game End Reward", reward)
+                for s in reversed(self.states):
+                    reward = self.state_values[s] + self.lr * (reward - self.state_values[s])
+                    self.state_values[s] = round(reward, 3)
+                self.reset()
+                i += 1
+            else:
                 action = self.chooseAction()
-                current_state = self.State.state
-
-                next_state_obj = self.takeAction(action)
-                next_state = next_state_obj.state
-                reward = next_state_obj.giveReward()
-
-                # ✅ Q-learning update
-                self.Q[current_state][action] += self.lr * (
-                    reward
-                    + self.gamma * max(self.Q[next_state].values())
-                    - self.Q[current_state][action]
-                )
-
-                self.State = next_state_obj
+                # append trace
+                self.states.append(self.State.nxtPosition(action))
+                print("current position {} action {}".format(self.State.state, action))
+                # by taking the action, it reaches the next state
+                self.State = self.takeAction(action)
+                # mark is end
                 self.State.isEndFunc()
-
+                print("nxt state", self.State.state)
+                print("---------------------")
     def showValues(self):
         print("\nState Values (max Q per state):\n")
         for i in range(BOARD_ROWS):

@@ -13,11 +13,10 @@ JUMP_TO = (3, 3)
 
 OBSTACLES = [(2, 2), (3, 2), (2, 3), (2, 4)]
 
-ACTIONS = ["up", "down", "left", "right"]
+ACTIONS = ['North', 'South', 'East', 'West']
 
 
 # ==============================
-# Environment
 # ==============================
 class State:
     def __init__(self, state=START):
@@ -40,17 +39,16 @@ class State:
         # Special jump
         if self.state == JUMP_FROM:
             return JUMP_TO
-
         r, c = self.state
 
-        if action == "up":
+        if action == "North":
             r -= 1
-        elif action == "down":
+        elif action == "South":
             r += 1
-        elif action == "left":
-            c -= 1
-        elif action == "right":
+        elif action == "East":
             c += 1
+        elif action == "West":
+            c -= 1
 
         nxtState = (r, c)
 
@@ -159,8 +157,13 @@ class Agent:
                     out += ' X '.ljust(6) + '| '
                 else:
                     best_action = max(self.Q[(i, j)], key=self.Q[(i, j)].get)
-                    arrow = {'up': '↑', 'down': '↓', 'left': '←', 'right': '→'}
-                    out += arrow[best_action].ljust(6) + '| '
+                    arrows = {
+                        'North': '↑',
+                        'South': '↓',
+                        'East': '→',
+                        'West': '←'
+                    }
+                    out += arrows[best_action].ljust(6) + '| '
 
             print(out)
         print('-----------------------------------------')
