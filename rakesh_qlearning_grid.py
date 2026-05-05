@@ -1,159 +1,191 @@
 import numpy as np
 
-# global variables
+# Grid setup
 BOARD_ROWS = 5
 BOARD_COLS = 5
-WIN_STATE = (4, 4)
-# LOSE_STATE = (1, 3)
+
 START = (1, 0)
-DETERMINISTIC = True
+WIN_STATE = (4, 4)
 
 JUMP_FROM = (1, 3)
 JUMP_TO = (3, 3)
 
+# ✅ Updated obstacles
+OBSTACLES = [(2, 2), (3, 2), (2, 3), (2, 4)]
+
+ACTIONS = ["North", "South", "East", "West"]
+
 
 class State:
     def __init__(self, state=START):
-        self.board = np.zeros([BOARD_ROWS, BOARD_COLS])
-        self.board[1, 1] = -1
         self.state = state
         self.isEnd = False
-        self.determine = DETERMINISTIC
 
     def giveReward(self):
         if self.state == WIN_STATE:
             return 10
         elif self.state == JUMP_FROM:
-            return -1
+            return 5
         else:
             return -1
 
     def isEndFunc(self):
-        if (self.state == WIN_STATE):
+        if self.state == WIN_STATE:
             self.isEnd = True
 
     def nxtPosition(self, action):
-        """
-        action: up, down, left, right
-        -------------
-        0 | 1 | 2| 3|
-        1 |
-        2 |
-        return next position
-        """
-        if self.determine:
-            if action == "North":
-                nxtState = (self.state[0] - 1, self.state[1])
-            elif action == "South":
-                nxtState = (self.state[0] + 1, self.state[1])
-            elif action == "East":
-                nxtState = (self.state[0], self.state[1] - 1)
-            else:
-                nxtState = (self.state[0], self.state[1] + 1)
-            # if next state legal
-            if (nxtState[0] >= 0) and (nxtState[0] <= (BOARD_ROWS -1)):
-                if (nxtState[1] >= 0) and (nxtState[1] <= (BOARD_COLS -1)):
-                    if nxtState != (1, 1):
-                        return nxtState
-            return self.state
+        # special jump
+        if self.state == JUMP_FROM:
+            return JUMP_TO
 
-    def showBoard(self):
-        self.board[self.state] = 1
-        for i in range(0, BOARD_ROWS):
-            print('-----------------')
-            out = '| '
-            for j in range(0, BOARD_COLS):
-                if self.board[i, j] == 1:
-                    token = '*'
-                if self.board[i, j] == -1:
-                    token = 'z'
-                if self.board[i, j] == 0:
-                    token = '0'
-                out += token + ' | '
-            print(out)
-        print('-----------------')
+        if action == "North":
+            nxtState = (self.state[0] - 1, self.state[1])
+        elif action == "South":
+            nxtState = (self.state[0] + 1, self.state[1])
+        elif action == "East":
+            nxtState = (self.state[0], self.state[1] + 1)
+        else:  # West
+            nxtState = (self.state[0], self.state[1] - 1)
 
+        # boundary + obstacle check
+        if (0 <= nxtState[0] < BOARD_ROWS and
+            0 <= nxtState[1] < BOARD_COLS and
+            nxtState not in OBSTACLES):
+            return nxtState
 
-# Agent of player
+        return self.state
+
 
 class Agent:
-
     def __init__(self):
-        self.states = []
-        self.actions = ["North", "South", "East", "West"]
-        self.State = State()
         self.lr = 0.2
-        self.exp_rate = 0.3
+        self.gamma = 0.9
+        self.exp_rate = 0.05
 
-        # initial state reward
-        self.state_values = {}
+        # Q-table
+        self.Q = {}
         for i in range(BOARD_ROWS):
             for j in range(BOARD_COLS):
-                self.state_values[(i, j)] = 0  # set initial value to 0
+                self.Q[(i, j)] = {}
+                for a in ACTIONS:
+                    self.Q[(i, j)][a] = 0
 
-    def chooseAction(self):
-        # choose action with most expected value
-        mx_nxt_reward = 0
-        action = ""
-
-        if np.random.uniform(0, 1) <= self.exp_rate:
-            action = np.random.choice(self.actions)
-        else:
-            # greedy action
-            for a in self.actions:
-                # if the action is deterministic
-                nxt_reward = self.state_values[self.State.nxtPosition(a)]
-                if nxt_reward >= mx_nxt_reward:
-                    action = a
-                    mx_nxt_reward = nxt_reward
-        return action
-
-    def takeAction(self, action):
-        position = self.State.nxtPosition(action)
-        return State(state=position)
-
-    def reset(self):
-        self.states = []
         self.State = State()
 
-    def play(self, rounds=10):
-        i = 0
-        while i < rounds:
-            # to the end of game back propagate reward
-            if self.State.isEnd:
-                # back propagate
-                reward = self.State.giveReward()
-                # explicitly assign end state to reward values
-                self.state_values[self.State.state] = reward  # this is optional
-                print("Game End Reward", reward)
-                for s in reversed(self.states):
-                    reward = self.state_values[s] + self.lr * (reward - self.state_values[s])
-                    self.state_values[s] = round(reward, 3)
-                self.reset()
-                i += 1
-            else:
+    def chooseAction(self):
+        if np.random.uniform(0, 1) < self.exp_rate:
+            return np.random.choice(ACTIONS)
+        else:
+            return max(self.Q[self.State.state], key=self.Q[self.State.state].get)
+
+    def takeAction(self, action):
+        next_state = self.State.nxtPosition(action)
+        return State(state=next_state)
+
+    def reset(self):
+        self.State = State()
+
+    def play(self, episodes=1000):
+        for _ in range(episodes):
+            self.reset()
+
+            while True:
                 action = self.chooseAction()
-                # append trace
-                self.states.append(self.State.nxtPosition(action))
-                print("current position {} action {}".format(self.State.state, action))
-                # by taking the action, it reaches the next state
-                self.State = self.takeAction(action)
-                # mark is end
+                current_state = self.State.state
+
+                next_state_obj = self.takeAction(action)
+                next_state = next_state_obj.state
+
+                reward = next_state_obj.giveReward()
+
+                # Q-learning update
+                max_next_Q = max(self.Q[next_state].values())
+
+                self.Q[current_state][action] += self.lr * (
+                    reward + self.gamma * max_next_Q - self.Q[current_state][action]
+                )
+
+                self.State = next_state_obj
                 self.State.isEndFunc()
-                print("nxt state", self.State.state)
-                print("---------------------")
+
+                if self.State.isEnd:
+                    break
+
+    # ---------------------------
+    # Visualization
+    # ---------------------------
+
+    def getStateValues(self):
+        return {s: max(self.Q[s].values()) for s in self.Q}
+
+    def showRewards(self):
+        print("\nReward Map:\n")
+        for i in range(BOARD_ROWS):
+            print("-----------------------------")
+            row = "| "
+            for j in range(BOARD_COLS):
+                s = (i, j)
+
+                if s in OBSTACLES:
+                    row += " X  | "
+                elif s == WIN_STATE:
+                    row += "+10 | "
+                elif s == JUMP_TO:
+                    row += "+5  | "
+                else:
+                    row += "-1  | "
+            print(row)
+        print("-----------------------------")
 
     def showValues(self):
-        for i in range(0, BOARD_ROWS):
-            print('----------------------------------')
-            out = '| '
-            for j in range(0, BOARD_COLS):
-                out += str(self.state_values[(i, j)]).ljust(6) + ' | '
-            print(out)
-        print('----------------------------------')
+        print("\nState Values:\n")
+        V = self.getStateValues()
+
+        for i in range(BOARD_ROWS):
+            print("------------------------------------------------")
+            row = "| "
+            for j in range(BOARD_COLS):
+                val = round(V[(i, j)], 2)
+                row += str(val).ljust(6) + " | "
+            print(row)
+        print("------------------------------------------------")
+
+    def showPolicy(self):
+        print("\nOptimal Policy:\n")
+
+        symbols = {
+            "North": "↑",
+            "South": "↓",
+            "East": "→",
+            "West": "←"
+        }
+
+        for i in range(BOARD_ROWS):
+            print("-----------------------------")
+            row = "| "
+            for j in range(BOARD_COLS):
+                s = (i, j)
+
+                if s in OBSTACLES:
+                    row += " X  | "
+                elif s == WIN_STATE:
+                    row += " G  | "
+                elif s == JUMP_FROM:
+                    row += " J  | "
+                else:
+                    best_action = max(self.Q[s], key=self.Q[s].get)
+                    row += f" {symbols[best_action]}  | "
+            print(row)
+        print("-----------------------------")
 
 
+# ---------------------------
+# RUN
+# ---------------------------
 if __name__ == "__main__":
-    ag = Agent()
-    ag.play(100)
-    print(ag.showValues())
+    agent = Agent()
+    agent.play(1000)
+
+    agent.showRewards()
+    agent.showValues()
+    agent.showPolicy()

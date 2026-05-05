@@ -12,7 +12,7 @@ ACTION_IDX = {a: i for i, a in enumerate(ACTIONS)}
 alpha = 0.5        # learning rate (try 1.0, 0.5, 0.1)
 gamma = 0.9        # discount factor
 epsilon = 0.1      # exploration
-episodes = 100
+episodes = 10000
 
 # Special states
 start_state = (1, 0)   # [2,1] -> zero indexed
