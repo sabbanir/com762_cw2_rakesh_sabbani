@@ -1,141 +1,178 @@
 import numpy as np
-import random
-import matplotlib.pyplot as plt
 
-# Grid parameters
-GRID_SIZE = 5
-ACTIONS = ['N', 'S', 'E', 'W']
+# Grid setup
+ROWS, COLS = 5, 5
 
-# Rewards
-GOAL_REWARD = 10
-STEP_REWARD = -1
-JUMP_REWARD = 5
-
-# Positions
-START = (1, 0)  # [2,1] in 0-index
-GOAL = (4, 4)
+START = (1, 0)
+TERMINAL = (4, 4)
 JUMP_FROM = (1, 3)
 JUMP_TO = (3, 3)
+OBSTACLES = {(2, 2), (2, 3), (2, 4), (3, 2)}
 
-# Obstacles (example - adjust if needed)
-OBSTACLES = [(2, 2), (3, 1)]
+ACTIONS = ["up", "down", "right", "left"]
+# ACTIONS = ACTION_NAMES = {0: "North", 1: "South", 2: "East", 3: "West"}
 
-# Q-table
-Q = np.zeros((GRID_SIZE, GRID_SIZE, 4))
-
-# Hyperparameters
-alpha = 1.0
-gamma = 0.9
-epsilon = 1.0
-epsilon_decay = 0.99
-epsilon_min = 0.05
-
-# Action mapping
-action_map = {
-    0: (-1, 0),  # North
-    1: (1, 0),  # South
-    2: (0, 1),  # East
-    3: (0, -1)  # West
-}
+# rewards
+R_TERMINAL = 10
+R_JUMP = 5
+R_STEP = -1
 
 
-def step(state, action):
-    """Take action and return next_state, reward"""
-
-    # Special jump
-    if state == JUMP_FROM:
-        return JUMP_TO, JUMP_REWARD
-
-    move = action_map[action]
-    next_state = (state[0] + move[0], state[1] + move[1])
-
-    # Boundary check
-    if not (0 <= next_state[0] < GRID_SIZE and 0 <= next_state[1] < GRID_SIZE):
-        return state, STEP_REWARD
-
-    # Obstacle check
-    if next_state in OBSTACLES:
-        return state, STEP_REWARD
-
-    # Goal check
-    if next_state == GOAL:
-        return next_state, GOAL_REWARD
-
-    return next_state, STEP_REWARD
+def state_to_idx(s):
+    return s[0] * COLS + s[1]
 
 
-def epsilon_greedy(state):
-    """Choose action using epsilon-greedy"""
-    if random.uniform(0, 1) < epsilon:
-        return random.randint(0, 3)
-    else:
-        return np.argmax(Q[state[0], state[1]])
+class State:
+    def __init__(self, state=START):
+        self.state = state
+        self.isEnd = False
+
+    def giveReward(self):
+        if self.state == TERMINAL:
+            return R_TERMINAL
+        return R_STEP
+
+    def isEndFunc(self):
+        if self.state == TERMINAL:
+            self.isEnd = True
+
+    def nxtPosition(self, action):
+        r, c = self.state
+
+        if action == "up":
+            nxt = (r-1, c)
+        elif action == "down":
+            nxt = (r+1, c)
+        elif action == "right":
+            nxt = (r, c+1)
+        else:
+            nxt = (r, c-1)
+
+        # check valid move
+        if (0 <= nxt[0] < ROWS and
+            0 <= nxt[1] < COLS and
+            nxt not in OBSTACLES):
+
+            if nxt == JUMP_FROM:
+                return JUMP_TO
+
+            return nxt
+
+        return self.state
 
 
-def train(episodes=100):
-    global epsilon
+class Agent:
+    def __init__(self):
+        self.State = State()
+        self.lr = 0.5
+        self.gamma = 0.9
+        self.epsilon = 1.0
+        self.epsilon_decay = 0.99
+        self.epsilon_min = 0.01
 
-    rewards_history = []
+        # Q-table (25 states × 4 actions)
+        self.Q = np.zeros((ROWS * COLS, len(ACTIONS)))
 
-    for ep in range(episodes):
-        state = START
-        total_reward = 0
+    def chooseAction(self):
+        s = state_to_idx(self.State.state)
 
-        while True:
-            action = epsilon_greedy(state)
-            next_state, reward = step(state, action)
+        # epsilon-greedy
+        if np.random.rand() < self.epsilon:
+            return np.random.choice(len(ACTIONS))
+        return np.argmax(self.Q[s])
 
-            # Q-learning update
-            best_next = np.max(Q[next_state[0], next_state[1]])
-            Q[state[0], state[1], action] += alpha * (
-                    reward + gamma * best_next - Q[state[0], state[1], action]
-            )
+    def takeAction(self, action_idx):
+        action = ACTIONS[action_idx]
+        nxt = self.State.nxtPosition(action)
+        return State(state=nxt)
 
-            state = next_state
-            total_reward += reward
+    def reset(self):
+        self.State = State()
 
-            if state == GOAL:
-                break
+    def play(self, episodes=100):
+        rewards = []
 
-        rewards_history.append(total_reward)
+        for ep in range(episodes):
+            self.reset()
+            total = 0
 
-        # Early stopping condition
-        if len(rewards_history) > 30:
-            avg_reward = np.mean(rewards_history[-30:])
-            if avg_reward > 10:
-                print(f"Early stopping at episode {ep}")
-                break
+            while True:
+                s = state_to_idx(self.State.state)
 
-        # Decay epsilon
-        epsilon = max(epsilon_min, epsilon * epsilon_decay)
+                action = self.chooseAction()
+                next_state = self.takeAction(action)
 
-    return rewards_history
+                reward = next_state.giveReward()
+
+                # handle jump reward
+                if self.State.nxtPosition(ACTIONS[action]) == JUMP_TO:
+                    reward = R_JUMP
+
+                s_ = state_to_idx(next_state.state)
+
+                # Q-learning update
+                best_next = np.max(self.Q[s_])
+                self.Q[s, action] += self.lr * (
+                    reward + self.gamma * best_next - self.Q[s, action]
+                )
+
+                self.State = next_state
+                total += reward
+
+                self.State.isEndFunc()
+                if self.State.isEnd:
+                    break
+
+            # decay epsilon
+            self.epsilon = max(self.epsilon_min,
+                               self.epsilon * self.epsilon_decay)
+
+            rewards.append(total)
+
+            # early stopping
+            if len(rewards) >= 30:
+                if np.mean(rewards[-30:]) > 10:
+                    print(f"Early stop at episode {ep+1}")
+                    break
+
+        return rewards
+
+    def showValues(self):
+        print("\nState Values (V = max Q):\n")
+        values = np.max(self.Q, axis=1).reshape(ROWS, COLS)
+
+        for i in range(ROWS):
+            print("-----------------------------")
+            for j in range(COLS):
+                if (i, j) in OBSTACLES:
+                    print("  XXX ", end=" ")
+                else:
+                    print(f"{values[i,j]:6.2f}", end=" ")
+            print()
+        print("-----------------------------")
+
+    def showPolicy(self):
+        print("\nOptimal Policy:\n")
+        arrows = ["↑", "↓", "→", "←"]
+
+        for i in range(ROWS):
+            print("-----------------------------")
+            for j in range(COLS):
+                if (i, j) in OBSTACLES:
+                    print("  X  ", end=" ")
+                elif (i, j) == TERMINAL:
+                    print("  G  ", end=" ")
+                else:
+                    s = state_to_idx((i, j))
+                    best = np.argmax(self.Q[s])
+                    print(f"  {arrows[best]}  ", end=" ")
+            print()
+        print("-----------------------------")
 
 
-def get_state_values():
-    """Compute V(s) = max_a Q(s,a)"""
-    V = np.max(Q, axis=2)
-    return V
+if __name__ == "__main__":
+    agent = Agent()
+    rewards = agent.play(100)
 
-
-def visualize(V):
-    """Plot grid values"""
-    plt.imshow(V, cmap='coolwarm')
-    plt.colorbar()
-    plt.title("State Values")
-
-    for i in range(GRID_SIZE):
-        for j in range(GRID_SIZE):
-            plt.text(j, i, f"{V[i, j]:.1f}", ha='center', va='center', color='black')
-
-    plt.show()
-
-
-# Run training
-rewards = train(episodes=100)
-
-# Get value function
-V = get_state_values()
-
-# Visualise
-visualize(V)
+    agent.showValues()
+    agent.showPolicy()

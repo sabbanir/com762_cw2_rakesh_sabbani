@@ -1,120 +1,112 @@
 """
-Q-learning agent for the 5-by-5 Basic Grid World coursework problem.
+COM762 Coursework 2
+Q-learning agent for a 5x5 Grid World
 
-Tasks covered:
-    (a) Explains exploration and exploitation.
-    (b) Formulates policy, environment, state/observation, actions, rewards.
-    (c) Builds Q-tables and compares learning-rate values in [0, 1].
-    (d) Uses epsilon-greedy exploration.
-    (e) Trains for up to 100 episodes with an early stopping rule.
-    (f) Visualises learned state values using the grid layout.
-
-Run:
-    python q_learning_grid_world.py
+This program trains a tabular Q-learning agent to solve the grid world
+described in the coursework brief. The agent starts at cell [2,1], must
+reach the terminal cell [5,5], receives a reward for using the special
+jump from [2,4] to [4,4], and cannot move through obstacle cells.
 """
 
-from __future__ import annotations
-
-from dataclasses import dataclass
-from pathlib import Path
-import random
-from typing import Dict, List, Tuple
+import warnings
 
 import numpy as np
 
+warnings.filterwarnings("ignore")
+
 try:
     import matplotlib.pyplot as plt
+    import matplotlib.patches as patches
+    from matplotlib import cm
+    from matplotlib.colors import Normalize
 except ImportError:
     plt = None
-
-try:
-    from PIL import Image, ImageDraw, ImageFont
-except ImportError:
-    Image = ImageDraw = ImageFont = None
+    patches = None
+    cm = None
+    Normalize = None
 
 
-State = Tuple[int, int]  # 1-based grid coordinate: (row, column)
+# The code uses zero-based indexing internally.
+# For example, coursework cell [2,1] is stored as (1, 0).
+GRID_ROWS = 5
+GRID_COLS = 5
+
+START = (1, 0)          # [2,1]
+TERMINAL = (4, 4)       # [5,5]
+JUMP_FROM = (1, 3)      # [2,4]
+JUMP_TO = (3, 3)        # [4,4]
+
+OBSTACLES = {
+    (2, 2),             # [3,3]
+    (2, 3),             # [3,4]
+    (2, 4),             # [3,5]
+    (3, 2),             # [4,3]
+}
+
+REWARD_TERMINAL = 10
+REWARD_JUMP = 5
+REWARD_STEP = -1
+
+ACTIONS = {
+    0: ("North", (-1, 0)),
+    1: ("South", (1, 0)),
+    2: ("East", (0, 1)),
+    3: ("West", (0, -1)),
+}
+
+ACTION_ARROWS = {0: '↑', 1: '↓', 2: '→', 3: '←'}
 
 
-@dataclass(frozen=True)
-class StepResult:
-    next_state: State
-    reward: float
-    done: bool
-    event: str
+def state_to_index(state):
+    """Convert a grid position such as (row, col) into a Q-table row."""
+    row, col = state
+    return row * GRID_COLS + col
+
+
+def index_to_state(index):
+    """Convert a Q-table row back into a grid position."""
+    return index // GRID_COLS, index % GRID_COLS
 
 
 class GridWorld:
-    """Deterministic 5-by-5 grid world with obstacles and a special jump."""
+    """Small deterministic grid world used by the Q-learning agent."""
 
-    ACTIONS: Dict[int, Tuple[str, Tuple[int, int]]] = {
-        1: ("North", (-1, 0)),
-        2: ("South", (1, 0)),
-        3: ("East", (0, 1)),
-        4: ("West", (0, -1)),
-    }
+    def __init__(self):
+        self.state = START
 
-    def __init__(self, stop_on_jump_end: bool = False) -> None:
-        self.rows = 5
-        self.cols = 5
-        self.start_state: State = (2, 1)
-        self.terminal_state: State = (5, 5)
-        self.jump_from: State = (2, 4)
-        self.jump_to: State = (4, 4)
-        self.obstacles = {(3, 3), (3, 4), (3, 5), (4, 3)}
-        self.stop_on_jump_end = stop_on_jump_end
-        self.state = self.start_state
-
-        self.states: List[State] = [
-            (r, c)
-            for r in range(1, self.rows + 1)
-            for c in range(1, self.cols + 1)
-            if (r, c) not in self.obstacles
-        ]
-        self.state_to_index = {state: idx for idx, state in enumerate(self.states)}
-
-    def reset(self) -> State:
-        self.state = self.start_state
+    def reset(self):
+        self.state = START
         return self.state
 
-    def valid_state(self, state: State) -> bool:
-        row, col = state
-        return (
-            1 <= row <= self.rows
-            and 1 <= col <= self.cols
-            and state not in self.obstacles
-        )
+    def step(self, action):
+        """
+        Apply one action and return: next_state, reward, done.
 
-    def step(self, action: int) -> StepResult:
-        """Apply action and return next state, reward and episode status."""
-        if self.state == self.terminal_state:
-            return StepResult(self.state, 0.0, True, "already_terminal")
-
-        if self.state == self.jump_from:
-            self.state = self.jump_to
-            return StepResult(
-                next_state=self.state,
-                reward=5.0,
-                done=self.stop_on_jump_end,
-                event="jump",
-            )
-
-        if action not in self.ACTIONS:
-            raise ValueError(f"Unknown action {action}. Use 1=N, 2=S, 3=E, 4=W.")
-
-        _, (dr, dc) = self.ACTIONS[action]
+        The agent stays where it is if it hits the border or an obstacle.
+        The jump is treated as an immediate transition from [2,4] to [4,4].
+        """
         row, col = self.state
-        candidate = (row + dr, col + dc)
+        _, (change_row, change_col) = ACTIONS[action]
+        next_state = (row + change_row, col + change_col)
 
-        if not self.valid_state(candidate):
-            candidate = self.state
+        if self._outside_grid(next_state) or next_state in OBSTACLES:
+            return self.state, REWARD_STEP, False
 
-        self.state = candidate
+        self.state = next_state
 
-        if self.state == self.terminal_state:
-            return StepResult(self.state, 10.0, True, "terminal")
+        if self.state == JUMP_FROM:
+            self.state = JUMP_TO
+            return self.state, REWARD_JUMP, False
 
-        return StepResult(self.state, -1.0, False, "move")
+        if self.state == TERMINAL:
+            return self.state, REWARD_TERMINAL, True
+
+        return self.state, REWARD_STEP, False
+
+    @staticmethod
+    def _outside_grid(state):
+        row, col = state
+        return row < 0 or row >= GRID_ROWS or col < 0 or col >= GRID_COLS
 
 
 class QLearningAgent:
@@ -122,357 +114,340 @@ class QLearningAgent:
 
     def __init__(
         self,
-        env: GridWorld,
-        learning_rate: float = 1.0,
-        discount_factor: float = 0.95,
-        epsilon: float = 0.25,
-        epsilon_decay: float = 0.98,
-        min_epsilon: float = 0.02,
-        seed: int = 7,
-    ) -> None:
-        self.env = env
-        self.alpha = learning_rate
-        self.gamma = discount_factor
+        alpha=0.5,
+        gamma=0.9,
+        epsilon=1.0,
+        epsilon_min=0.01,
+        epsilon_decay=0.99,
+    ):
+        self.alpha = alpha
+        self.gamma = gamma
         self.epsilon = epsilon
+        self.epsilon_min = epsilon_min
         self.epsilon_decay = epsilon_decay
-        self.min_epsilon = min_epsilon
-        self.rng = random.Random(seed)
-        self.q_table = np.zeros((len(env.states), len(env.ACTIONS)), dtype=float)
+        self.q_table = np.zeros((GRID_ROWS * GRID_COLS, len(ACTIONS)))
 
-    def choose_action(self, state: State, training: bool = True) -> int:
-        """Epsilon-greedy policy: explore randomly, otherwise exploit best Q."""
-        if training and self.rng.random() < self.epsilon:
-            return self.rng.choice(list(self.env.ACTIONS.keys()))
+    def choose_action(self, state):
+        """
+        Use epsilon-greedy action selection.
 
-        state_index = self.env.state_to_index[state]
-        best_action_index = int(np.argmax(self.q_table[state_index]))
-        return best_action_index + 1
+        Exploration means taking a random action. Exploitation means using the
+        best action currently stored in the Q-table.
+        """
+        if np.random.random() < self.epsilon:
+            return np.random.randint(len(ACTIONS))
 
-    def update(self, state: State, action: int, reward: float, next_state: State) -> None:
-        """Q-learning update rule."""
-        state_index = self.env.state_to_index[state]
-        next_state_index = self.env.state_to_index[next_state]
-        action_index = action - 1
+        return int(np.argmax(self.q_table[state_to_index(state)]))
 
-        old_q = self.q_table[state_index, action_index]
-        best_next_q = float(np.max(self.q_table[next_state_index]))
-        target = reward + self.gamma * best_next_q
-        self.q_table[state_index, action_index] = old_q + self.alpha * (target - old_q)
+    def learn(self, state, action, reward, next_state, done):
+        """Update one Q-value using the standard Q-learning rule."""
+        state_index = state_to_index(state)
+        next_state_index = state_to_index(next_state)
 
-    def train(
-        self,
-        episodes: int = 100,
-        max_steps_per_episode: int = 10_000,
-        early_stop_average: float = 10.0,
-        early_stop_window: int = 30,
-    ) -> List[float]:
-        """Train up to 100 episodes, stopping if recent average reward is high."""
-        episode_rewards: List[float] = []
+        current_q = self.q_table[state_index, action]
+        future_q = 0 if done else np.max(self.q_table[next_state_index])
+        target = reward + self.gamma * future_q
 
-        for episode in range(1, episodes + 1):
-            state = self.env.reset()
-            cumulative_reward = 0.0
+        self.q_table[state_index, action] = current_q + self.alpha * (target - current_q)
 
-            for _ in range(max_steps_per_episode):
-                action = self.choose_action(state, training=True)
-                result = self.env.step(action)
-                self.update(state, action, result.reward, result.next_state)
+    def reduce_exploration(self):
+        self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
 
-                cumulative_reward += result.reward
-                state = result.next_state
+    def state_values(self):
+        """Return V(s), where V(s) is the best action value in each state."""
+        return np.max(self.q_table, axis=1).reshape(GRID_ROWS, GRID_COLS)
 
-                if result.done:
-                    break
 
-            episode_rewards.append(cumulative_reward)
-            self.epsilon = max(self.min_epsilon, self.epsilon * self.epsilon_decay)
+def explain_problem():
+    """Print short report-style notes for tasks (a) and (b)."""
+    print("\nTask (a): exploration and exploitation")
+    print(
+        "At the start of training the agent does not know which actions are useful, "
+        "so it needs exploration. In this program exploration is handled by epsilon: "
+        "with probability epsilon the agent chooses a random action. This helps it "
+        "discover the jump reward and possible paths around the obstacles."
+    )
+    print(
+        "Exploitation means choosing the action with the highest Q-value in the "
+        "current state. As epsilon decays, the agent gradually changes from mostly "
+        "exploring to mostly exploiting the learned policy."
+    )
 
-            if len(episode_rewards) >= early_stop_window:
-                recent_average = float(np.mean(episode_rewards[-early_stop_window:]))
-                if recent_average > early_stop_average:
-                    print(
-                        f"Early stop at episode {episode}: "
-                        f"average reward over last {early_stop_window} episodes = "
-                        f"{recent_average:.2f}"
-                    )
-                    break
+    print("\nTask (b): formulation")
+    print(
+        "The environment is a deterministic 5x5 grid. A state is the current cell "
+        "(row, column). The four actions are North, South, East and West. The policy "
+        "is obtained from the Q-table by selecting the action with the largest "
+        "Q-value in each state."
+    )
+    print(
+        "The reward is +10 at the terminal cell [5,5], +5 for the jump from [2,4] "
+        "to [4,4], and -1 for every other action. Obstacle and border collisions "
+        "also receive -1 and leave the agent in the same state."
+    )
 
-        return episode_rewards
 
-    def state_values(self) -> np.ndarray:
-        """Convert Q-table to V(s) = max_a Q(s,a) for each grid cell."""
-        values = np.full((self.env.rows, self.env.cols), np.nan)
-        for state, state_index in self.env.state_to_index.items():
-            row, col = state
-            values[row - 1, col - 1] = float(np.max(self.q_table[state_index]))
-        return values
+def train_agent(
+    agent,
+    environment,
+    episodes=100,
+    max_steps=500,
+    reward_window=30,
+    reward_target=10,
+):
+    """
+    Train the agent and return the cumulative reward from each episode.
 
-    def greedy_path(self, max_steps: int = 50) -> List[State]:
-        """Follow the learned greedy policy from start until termination."""
-        state = self.env.reset()
-        path = [state]
+    The coursework asks for 100 episodes, with the option to stop early when
+    the average reward is greater than 10 over 30 consecutive episodes.
+    """
+    rewards = []
+
+    for episode in range(episodes):
+        state = environment.reset()
+        total_reward = 0
 
         for _ in range(max_steps):
-            action = self.choose_action(state, training=False)
-            result = self.env.step(action)
-            path.append(result.next_state)
-            state = result.next_state
-            if result.done:
+            action = agent.choose_action(state)
+            next_state, reward, done = environment.step(action)
+
+            agent.learn(state, action, reward, next_state, done)
+
+            state = next_state
+            total_reward += reward
+
+            if done:
                 break
 
-        return path
+        agent.reduce_exploration()
+        rewards.append(total_reward)
+
+        if len(rewards) >= reward_window:
+            recent_average = np.mean(rewards[-reward_window:])
+            if recent_average > reward_target:
+                print(
+                    f"Early stopping at episode {episode + 1}. "
+                    f"Average reward over last {reward_window} episodes: "
+                    f"{recent_average:.2f}"
+                )
+                break
+
+    return rewards
 
 
-def print_task_notes() -> None:
-    print("\n(a) Exploration and exploitation")
-    print(
-        "The agent must explore by trying different moves, including moves that may "
-        "initially look poor, so that it discovers the jump and the route around "
-        "obstacles. It exploits by choosing the action with the largest current "
-        "Q-value once useful experience has been learned. Epsilon-greedy control "
-        "balances both: with probability epsilon the agent explores randomly, and "
-        "otherwise it exploits the best-known action."
-    )
+def print_q_table(agent):
+    print("\nQ-table for the best agent")
+    print(f"{'Cell':<8}{'North':>10}{'South':>10}{'East':>10}{'West':>10}{'Best':>10}")
+    print("-" * 58)
 
-    print("\n(b) Grid world formulation")
-    print(
-        "Environment: a deterministic 5x5 bounded grid. Observation/state: the "
-        "agent's current cell (row, column). Actions: 1=North, 2=South, 3=East, "
-        "4=West. Policy: a mapping from each state to an action, derived from the "
-        "Q-table. Rewards: +10 for [5,5], +5 for the jump [2,4]->[4,4], and -1 "
-        "for other valid, blocked, or border actions. Obstacles cannot be entered."
-    )
-
-
-def print_q_table(agent: QLearningAgent) -> None:
-    headers = "State       North      South       East       West"
-    print(headers)
-    print("-" * len(headers))
-    for state, index in agent.env.state_to_index.items():
+    for index in range(GRID_ROWS * GRID_COLS):
+        row, col = index_to_state(index)
         q_values = agent.q_table[index]
+        best_action = int(np.argmax(q_values))
+        best_name = ACTIONS[best_action][0]
+
         print(
-            f"{str(state):<9}"
-            f"{q_values[0]:>8.2f}"
-            f"{q_values[1]:>11.2f}"
-            f"{q_values[2]:>11.2f}"
-            f"{q_values[3]:>11.2f}"
+            f"[{row + 1},{col + 1}]"
+            f"{q_values[0]:>10.2f}"
+            f"{q_values[1]:>10.2f}"
+            f"{q_values[2]:>10.2f}"
+            f"{q_values[3]:>10.2f}"
+            f"{best_name:>10}"
         )
 
 
-def print_value_grid(env: GridWorld, values: np.ndarray) -> None:
-    print("\nState-value grid V(s) = max Q(s,a)")
-    for row in range(1, env.rows + 1):
-        cells = []
-        for col in range(1, env.cols + 1):
-            state = (row, col)
-            if state in env.obstacles:
-                cells.append("  #### ")
-            elif state == env.terminal_state:
-                cells.append(f"{values[row - 1, col - 1]:6.2f}T")
-            elif state == env.jump_from:
-                cells.append(f"{values[row - 1, col - 1]:6.2f}J")
+def print_value_grid(agent):
+    """Print V(s) values in the same shape as the board."""
+    values = agent.state_values()
+
+    print("\nState-value table, V(s) = max_a Q(s,a)")
+    for row in range(GRID_ROWS):
+        row_values = []
+        for col in range(GRID_COLS):
+            if (row, col) in OBSTACLES:
+                row_values.append("  #### ")
             else:
-                cells.append(f"{values[row - 1, col - 1]:7.2f}")
-        print(" ".join(cells))
+                row_values.append(f"{values[row, col]:7.2f}")
+        print(" ".join(row_values))
 
 
-def visualise_values(
-    env: GridWorld,
-    values: np.ndarray,
-    title: str,
-    output_path: str = "grid_world_state_values.png",
-) -> None:
+def plot_training_rewards(results):
+    """Save a simple reward plot for the different learning rates."""
     if plt is None:
-        save_value_grid_png(env, values, title, output_path)
+        print("\nmatplotlib is not available, so the reward plot was skipped.")
         return
 
-    display_values = np.nan_to_num(values, nan=0.0)
-    fig, ax = plt.subplots(figsize=(7, 6))
-    image = ax.imshow(display_values, cmap="YlGnBu")
+    plt.figure(figsize=(8, 4))
 
-    for row in range(env.rows):
-        for col in range(env.cols):
-            state = (row + 1, col + 1)
-            if state in env.obstacles:
-                ax.add_patch(plt.Rectangle((col - 0.5, row - 0.5), 1, 1, color="black"))
-                label = "BLOCK"
-                color = "white"
-            elif state == env.start_state:
-                label = f"S\n{values[row, col]:.1f}"
-                color = "black"
-            elif state == env.terminal_state:
-                label = f"T\n{values[row, col]:.1f}"
-                color = "black"
-            elif state == env.jump_from:
-                label = f"J\n{values[row, col]:.1f}"
-                color = "black"
-            elif state == env.jump_to:
-                label = f"END\n{values[row, col]:.1f}"
-                color = "black"
-            else:
-                label = f"{values[row, col]:.1f}"
-                color = "black"
-            ax.text(col, row, label, ha="center", va="center", color=color, fontsize=9)
+    for label, rewards in results.items():
+        plt.plot(rewards, label=label)
 
-    ax.set_xticks(np.arange(env.cols))
-    ax.set_yticks(np.arange(env.rows))
-    ax.set_xticklabels(np.arange(1, env.cols + 1))
-    ax.set_yticklabels(np.arange(1, env.rows + 1))
-    ax.set_xlabel("Column")
-    ax.set_ylabel("Row")
-    ax.set_title(title)
-
-    ax.set_xticks(np.arange(-0.5, env.cols, 1), minor=True)
-    ax.set_yticks(np.arange(-0.5, env.rows, 1), minor=True)
-    ax.grid(which="minor", color="white", linewidth=2)
-    ax.tick_params(which="minor", bottom=False, left=False)
-    fig.colorbar(image, ax=ax, label="State value")
+    plt.axhline(10, color="black", linestyle="--", linewidth=1, label="target")
+    plt.xlabel("Episode")
+    plt.ylabel("Cumulative reward")
+    plt.title("Training rewards")
+    plt.grid(True, linestyle=":")
+    plt.legend()
     plt.tight_layout()
-    plt.savefig(output_path, dpi=160)
-    print(f"\nSaved visualisation to {Path(output_path).resolve()}")
+    plt.savefig("training_rewards_ieee.png", dpi=300)
     plt.show()
 
+    print("Reward plot saved as training_rewards_ieee.png")
 
-def save_value_grid_png(
-    env: GridWorld,
-    values: np.ndarray,
-    title: str,
-    output_path: str,
-) -> None:
-    """Pillow fallback so task (f) still creates a visual board without matplotlib."""
-    if Image is None:
-        print("\nNeither matplotlib nor Pillow is installed, so only the text grid is shown.")
+
+def visualise_grid(agent, title="Grid world state values"):
+    """Draw the board with learned state values and greedy action arrows."""
+    if plt is None:
+        print("\nmatplotlib is not available, so the grid visualisation was skipped.")
         return
 
-    cell = 105
-    margin_x = 70
-    margin_y = 95
-    width = margin_x * 2 + env.cols * cell
-    height = margin_y + 55 + env.rows * cell
-    image = Image.new("RGB", (width, height), "white")
-    draw = ImageDraw.Draw(image)
+    values = agent.state_values()
+    display_values = values.copy()
 
-    try:
-        title_font = ImageFont.truetype("arial.ttf", 22)
-        cell_font = ImageFont.truetype("arial.ttf", 18)
-        small_font = ImageFont.truetype("arial.ttf", 14)
-    except OSError:
-        title_font = cell_font = small_font = ImageFont.load_default()
+    for obstacle in OBSTACLES:
+        display_values[obstacle] = np.nan
 
-    draw.text((margin_x, 25), title, fill="black", font=title_font)
-    draw.text((margin_x, 58), "S=start, J=jump start, END=jump end, T=terminal", fill="black", font=small_font)
+    valid_values = display_values[~np.isnan(display_values)]
+    norm = Normalize(vmin=valid_values.min(), vmax=valid_values.max())
+    colour_map = cm.get_cmap("RdYlGn")
 
-    finite_values = values[np.isfinite(values)]
-    min_value = float(np.min(finite_values))
-    max_value = float(np.max(finite_values))
+    fig, ax = plt.subplots(figsize=(8, 8))
+    ax.set_title(title, fontsize=14, fontweight="bold")
 
-    def cell_color(value: float) -> Tuple[int, int, int]:
-        if max_value == min_value:
-            ratio = 0.5
-        else:
-            ratio = (value - min_value) / (max_value - min_value)
-        low = np.array([245, 247, 250])
-        high = np.array([88, 166, 255])
-        rgb = low + ratio * (high - low)
-        return tuple(int(channel) for channel in rgb)
-
-    for row in range(1, env.rows + 1):
-        for col in range(1, env.cols + 1):
-            x0 = margin_x + (col - 1) * cell
-            y0 = margin_y + (row - 1) * cell
-            x1 = x0 + cell
-            y1 = y0 + cell
+    for row in range(GRID_ROWS):
+        for col in range(GRID_COLS):
+            x = col
+            y = GRID_ROWS - 1 - row
             state = (row, col)
 
-            if state in env.obstacles:
-                fill = "black"
-                text = "BLOCK"
-                text_fill = "white"
+            if state in OBSTACLES:
+                colour = "#222222"
+                label = "X"
+                text_colour = "white"
+            elif state == TERMINAL:
+                colour = "#1565C0"
+                label = "GOAL\n+10"
+                text_colour = "white"
+            elif state == START:
+                colour = "#880E4F"
+                best_action = int(np.argmax(agent.q_table[state_to_index(state)]))
+                label = f"START\nV={values[row, col]:.1f}\n{ACTION_ARROWS[best_action]}"
+                text_colour = "white"
+            elif state == JUMP_FROM:
+                colour = "#E65100"
+                label = f"JUMP\n+5\nV={values[row, col]:.1f}"
+                text_colour = "white"
+            elif state == JUMP_TO:
+                colour = "#BF360C"
+                best_action = int(np.argmax(agent.q_table[state_to_index(state)]))
+                label = f"LAND\nV={values[row, col]:.1f}\n{ACTION_ARROWS[best_action]}"
+                text_colour = "white"
             else:
-                value = values[row - 1, col - 1]
-                fill = cell_color(float(value))
-                marker = ""
-                if state == env.start_state:
-                    marker = "S"
-                elif state == env.terminal_state:
-                    marker = "T"
-                elif state == env.jump_from:
-                    marker = "J"
-                elif state == env.jump_to:
-                    marker = "END"
-                text = f"{marker}\n{value:.1f}" if marker else f"{value:.1f}"
-                text_fill = "black"
+                colour = colour_map(norm(values[row, col]))
+                best_action = int(np.argmax(agent.q_table[state_to_index(state)]))
+                label = f"V={values[row, col]:.1f}\n{ACTION_ARROWS[best_action]}"
+                text_colour = "black"
 
-            draw.rectangle((x0, y0, x1, y1), fill=fill, outline="white", width=3)
-            bbox = draw.multiline_textbbox((0, 0), text, font=cell_font, spacing=4)
-            tw = bbox[2] - bbox[0]
-            th = bbox[3] - bbox[1]
-            draw.multiline_text(
-                (x0 + (cell - tw) / 2, y0 + (cell - th) / 2),
-                text,
-                fill=text_fill,
-                font=cell_font,
-                align="center",
-                spacing=4,
+            rectangle = patches.Rectangle((x, y), 1, 1, facecolor=colour, edgecolor="white")
+            ax.add_patch(rectangle)
+            ax.text(x + 0.5, y + 0.5, label, ha="center", va="center", color=text_colour)
+
+            ax.text(
+                x + 0.05,
+                y + 0.93,
+                f"[{row + 1},{col + 1}]",
+                ha="left",
+                va="top",
+                fontsize=7,
+                color=text_colour,
             )
 
-    image.save(output_path)
-    print(f"\nSaved visualisation to {Path(output_path).resolve()}")
+    legend_items = [
+        patches.Patch(color="#880E4F", label="Start [2,1]"),
+        patches.Patch(color="#E65100", label="Jump from [2,4]"),
+        patches.Patch(color="#BF360C", label="Jump to [4,4]"),
+        patches.Patch(color="#1565C0", label="Terminal [5,5]"),
+        patches.Patch(color="#222222", label="Obstacle"),
+    ]
+
+    ax.legend(handles=legend_items, loc="upper center", bbox_to_anchor=(0.5, -0.05), ncol=2)
+    ax.set_xlim(0, GRID_COLS)
+    ax.set_ylim(0, GRID_ROWS)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    plt.tight_layout()
+    plt.savefig("grid_state_values.png", dpi=300, bbox_inches="tight")
+    plt.show()
+
+    print("Grid visualisation saved as grid_state_values.png")
 
 
-def run_learning_rate_experiments() -> QLearningAgent:
-    print_task_notes()
+def show_greedy_path(agent, environment):
+    """Run the final policy once from the start and print the path."""
+    state = environment.reset()
+    path = [state]
+    total_reward = 0
 
-    learning_rates = [1.0, 0.75, 0.5, 0.25, 0.1]
+    for _ in range(30):
+        action = int(np.argmax(agent.q_table[state_to_index(state)]))
+        state, reward, done = environment.step(action)
+
+        path.append(state)
+        total_reward += reward
+
+        if done:
+            break
+
+    readable_path = " -> ".join(f"[{row + 1},{col + 1}]" for row, col in path)
+    print("\nGreedy policy path from start")
+    print(readable_path)
+    print(f"Total reward: {total_reward}")
+
+
+def main():
+    np.random.seed(42)
+
+    explain_problem()
+
+    learning_rates = [1.0, 0.5, 0.1]
+    reward_results = {}
     best_agent = None
-    best_recent_average = -float("inf")
+    best_alpha = None
+    best_average_reward = -np.inf
 
-    print("\n(c)-(e) Training results for different learning rates")
+    print("\nTraining with different learning rates")
     for alpha in learning_rates:
-        env = GridWorld(stop_on_jump_end=False)
+        environment = GridWorld()
         agent = QLearningAgent(
-            env=env,
-            learning_rate=alpha,
-            discount_factor=0.95,
-            epsilon=0.30,
-            epsilon_decay=0.97,
-            min_epsilon=0.02,
-            seed=7,
-        )
-        rewards = agent.train(episodes=100)
-        recent_average = float(np.mean(rewards[-30:])) if len(rewards) >= 30 else float(np.mean(rewards))
-        print(
-            f"alpha={alpha:<4} | episodes={len(rewards):<3} | "
-            f"last reward={rewards[-1]:>6.2f} | recent average={recent_average:>6.2f}"
+            alpha=alpha,
+            gamma=0.9,
+            epsilon=1.0,
+            epsilon_min=0.01,
+            epsilon_decay=0.99,
         )
 
-        if recent_average > best_recent_average:
-            best_recent_average = recent_average
+        rewards = train_agent(agent, environment)
+        reward_results[f"alpha={alpha}"] = rewards
+
+        recent_average = np.mean(rewards[-30:]) if len(rewards) >= 30 else np.mean(rewards)
+        print(
+            f"alpha={alpha}: episodes={len(rewards)}, "
+            f"recent average reward={recent_average:.2f}, "
+            f"final epsilon={agent.epsilon:.3f}"
+        )
+
+        if recent_average > best_average_reward:
+            best_average_reward = recent_average
+            best_alpha = alpha
             best_agent = agent
 
-    assert best_agent is not None
-    return best_agent
+    print(f"\nBest learning rate: alpha={best_alpha}")
 
-
-def main() -> None:
-    np.set_printoptions(precision=2, suppress=True)
-    best_agent = run_learning_rate_experiments()
-
-    print("\nBest learned Q-table")
     print_q_table(best_agent)
-
-    values = best_agent.state_values()
-    print_value_grid(best_agent.env, values)
-
-    path = best_agent.greedy_path()
-    print("\nGreedy path from start using learned policy:")
-    print(" -> ".join(str(state) for state in path))
-
-    visualise_values(
-        best_agent.env,
-        values,
-        title="Q-learning State Values for 5x5 Grid World",
-    )
+    print_value_grid(best_agent)
+    plot_training_rewards(reward_results)
+    visualise_grid(best_agent, title=f"State values and greedy policy, alpha={best_alpha}")
+    show_greedy_path(best_agent, GridWorld())
 
 
 if __name__ == "__main__":

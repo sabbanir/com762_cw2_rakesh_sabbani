@@ -41,7 +41,8 @@ START      = (1, 0)      # [2,1] in 1-indexed
 TERMINAL   = (4, 4)      # [5,5] in 1-indexed
 JUMP_FROM  = (1, 3)      # [2,4] in 1-indexed
 JUMP_TO    = (3, 3)      # [4,4] in 1-indexed
-OBSTACLES  =  [(2, 2), (3, 2), (2, 3), (2, 4)]   # [3,4] in 1-indexed (black cell)
+OBSTACLES  = {(2, 2), (2, 3), (2, 4), (3, 2)}
+# 0-indexed: (2,2)=[3,3], (2,3)=[3,4], (2,4)=[3,5], (3,2)=[4,3] in 1-indexed
 
 # Rewards
 REWARD_TERMINAL  = +10
@@ -55,7 +56,7 @@ ACTION_DELTAS = {
     2: ( 0, +1),   # East
     3: ( 0, -1),   # West
 }
-ACTION_NAMES = {0: "N", 1: "S", 2: "E", 3: "W"}
+ACTION_NAMES = {0: "North", 1: "South", 2: "East", 3: "West"}
 
 N_STATES = GRID_ROWS * GRID_COLS  # 25 states
 
@@ -221,7 +222,7 @@ class QLearningAgent:
 # SECTION (e): Training loop
 # ─────────────────────────────────────────────────────────────
 def train(agent, env, n_episodes=100,
-          window=30, reward_threshold=10.0, max_steps=100):
+          window=30, reward_threshold=10.0, max_steps=500):
     """
     Train Q-learning agent for up to n_episodes.
 
@@ -280,146 +281,168 @@ def train(agent, env, n_episodes=100,
 # ─────────────────────────────────────────────────────────────
 def visualise_grid(agent, title="State Values & Optimal Policy"):
     """
-    Display the 5×5 board with:
-      • Cell colour  → state value (V = max Q)
-      • Centre text  → numeric V(s) value
-      • Arrow symbol → best action (policy)
-      • Special markers for Start, Terminal, Jump, Obstacle
+    Display the 5×5 board with zero text overlap.
+
+    Cell layout (each cell is 1×1 unit):
+      ┌──────────────┐
+      │ [r,c]        │  ← tiny coord label, top-left (y=0.92)
+      │              │
+      │    V = x.x   │  ← state value, vertical centre (y=0.55)
+      │              │
+      │      ↓       │  ← best-action arrow, lower zone (y=0.22)
+      └──────────────┘
+
+    Special cells get dedicated layouts so nothing overlaps.
     """
     state_values = agent.get_state_values().reshape(GRID_ROWS, GRID_COLS)
     q_table      = agent.q_table
 
-    # ── Mask obstacles (set to NaN for colour scale) ────────
     display_vals = state_values.copy().astype(float)
     for (r, c) in OBSTACLES:
         display_vals[r, c] = np.nan
 
-    fig, ax = plt.subplots(figsize=(8, 8))
+    # ── Figure setup ──────────────────────────────────────────
+    CELL   = 1.0          # each grid cell is 1 unit
+    PAD    = 0.06         # inner padding for FancyBboxPatch
+    W      = GRID_COLS * CELL
+    H      = GRID_ROWS * CELL
+
+    fig, ax = plt.subplots(figsize=(9, 9))
     fig.patch.set_facecolor('#1e1e2e')
     ax.set_facecolor('#1e1e2e')
 
     cmap = cm.get_cmap('RdYlGn')
-    norm = Normalize(vmin=np.nanmin(display_vals) - 0.5,
-                     vmax=np.nanmax(display_vals) + 0.5)
+    valid = display_vals[~np.isnan(display_vals)]
+    norm  = Normalize(vmin=valid.min() - 1, vmax=valid.max() + 1)
 
-    arrow_symbols = {0: '↑', 1: '↓', 2: '→', 3: '←'}
+    arrow_sym = {0: '↑', 1: '↓', 2: '→', 3: '←'}
 
+    # ── Helper: draw one cell box ─────────────────────────────
+    def draw_box(ax, x, y, color, edge='#ffffff', lw=1.5, alpha=0.95):
+        rect = mpatches.FancyBboxPatch(
+            (x + PAD, y + PAD),
+            CELL - 2*PAD, CELL - 2*PAD,
+            boxstyle="round,pad=0.03",
+            fc=color, ec=edge, lw=lw, alpha=alpha, zorder=2)
+        ax.add_patch(rect)
+
+    # ── Helper: text with no bbox clutter ────────────────────
+    def txt(ax, x, y, s, fs=11, fw='normal', col='white', va='center', ha='center'):
+        ax.text(x, y, s, ha=ha, va=va, fontsize=fs,
+                fontweight=fw, color=col, zorder=3,
+                clip_on=True)
+
+    # ── Draw all cells ────────────────────────────────────────
     for r in range(GRID_ROWS):
         for c in range(GRID_COLS):
-            x, y = c, GRID_ROWS - 1 - r   # flip rows so row-1 is at top
+            # x increases right, y increases up; flip rows so row-1 is top
+            x = c * CELL
+            y = (GRID_ROWS - 1 - r) * CELL
 
-            # ── Obstacle ─────────────────────────────────────
+            cx = x + 0.5   # cell centre x
+            cy = y + 0.5   # cell centre y
+
+            # ── (A) OBSTACLE ──────────────────────────────────
             if (r, c) in OBSTACLES:
-                rect = mpatches.FancyBboxPatch(
-                    (x + 0.04, y + 0.04), 0.92, 0.92,
-                    boxstyle="round,pad=0.02",
-                    fc='#1a1a2e', ec='#555577', lw=2)
-                ax.add_patch(rect)
-                ax.text(x + 0.5, y + 0.5, '■',
-                        ha='center', va='center',
-                        fontsize=22, color='#555577')
+                draw_box(ax, x, y, color='#22223b', edge='#44446a', lw=2)
+                txt(ax, cx, cy, '✕', fs=20, col='#55557a')
+                # tiny coord
+                txt(ax, x + 0.07, y + 0.93, f'[{r+1},{c+1}]',
+                    fs=6, col='#55557a', va='top', ha='left')
                 continue
 
-            # ── Normal / special cells ────────────────────────
-            val  = display_vals[r, c]
-            rgba = cmap(norm(val))
+            val = display_vals[r, c]
 
-            # Special cell overrides
+            # ── (B) Choose background colour ──────────────────
+            if   (r, c) == TERMINAL:  cell_col = '#1565C0'   # deep blue
+            elif (r, c) == JUMP_FROM: cell_col = '#E65100'   # deep orange
+            elif (r, c) == JUMP_TO:   cell_col = '#BF360C'   # burnt orange
+            elif (r, c) == START:     cell_col = '#880E4F'   # deep pink
+            else:                     cell_col = cmap(norm(val))
+
+            draw_box(ax, x, y, color=cell_col)
+
+            # ── Coord label (top-left, very small) ───────────
+            txt(ax, x + 0.07, y + 0.93, f'[{r+1},{c+1}]',
+                fs=6, col='#ffffffaa', va='top', ha='left')
+
+            # ── (C) TERMINAL – special layout ─────────────────
             if (r, c) == TERMINAL:
-                cell_color = '#2196F3'      # blue
-            elif (r, c) == JUMP_FROM:
-                cell_color = '#FF9800'      # orange
-            elif (r, c) == JUMP_TO:
-                cell_color = '#FF5722'      # deep-orange
-            elif (r, c) == START:
-                cell_color = '#E91E63'      # pink
-            else:
-                cell_color = rgba
+                txt(ax, cx, cy + 0.20, 'GOAL',   fs=9,  fw='bold')
+                txt(ax, cx, cy,        '+10',     fs=14, fw='bold')
+                txt(ax, cx, cy - 0.22, 'TERMINAL',fs=7, col='#cce5ff')
+                continue
 
-            rect = mpatches.FancyBboxPatch(
-                (x + 0.04, y + 0.04), 0.92, 0.92,
-                boxstyle="round,pad=0.02",
-                fc=cell_color, ec='#ffffff', lw=1.5, alpha=0.95)
-            ax.add_patch(rect)
-
-            # ── State value text ─────────────────────────────
-            ax.text(x + 0.5, y + 0.68, f"{val:.1f}",
-                    ha='center', va='center',
-                    fontsize=11, fontweight='bold',
-                    color='white',
-                    bbox=dict(fc='none', ec='none'))
-
-            # ── Best action arrow ─────────────────────────────
-            if (r, c) != TERMINAL:
+            # ── (D) JUMP_FROM – special layout ────────────────
+            if (r, c) == JUMP_FROM:
                 best_act = np.argmax(q_table[state_to_idx((r, c))])
-                ax.text(x + 0.5, y + 0.30,
-                        arrow_symbols[best_act],
-                        ha='center', va='center',
-                        fontsize=16, color='white')
+                txt(ax, cx, cy + 0.25, f'V={val:.1f}', fs=9, fw='bold')
+                txt(ax, cx, cy + 0.02, 'JUMP',         fs=9, fw='bold')
+                txt(ax, cx, cy - 0.20, '→[4,4] +5',   fs=7.5)
+                # arrow below the annotation, only if space
+                # (omit duplicate arrow for JUMP_FROM to avoid clutter)
+                continue
 
-            # ── Cell label (row, col) 1-indexed ──────────────
-            ax.text(x + 0.10, y + 0.90, f"[{r+1},{c+1}]",
-                    ha='left', va='top',
-                    fontsize=6, color='#cccccc')
+            # ── (E) JUMP_TO – special layout ──────────────────
+            if (r, c) == JUMP_TO:
+                best_act = np.argmax(q_table[state_to_idx((r, c))])
+                txt(ax, cx, cy + 0.22, f'V={val:.1f}', fs=10, fw='bold')
+                txt(ax, cx, cy - 0.03, 'LAND ↓',      fs=8,  col='#ffe0b2')
+                txt(ax, cx, cy - 0.26, arrow_sym[best_act], fs=14)
+                continue
 
-    # ── Special cell annotations ─────────────────────────────
-    # Terminal
-    tx, ty = TERMINAL[1], GRID_ROWS - 1 - TERMINAL[0]
-    ax.text(tx + 0.5, ty + 0.5, f'+10\nTERMINAL',
-            ha='center', va='center',
-            fontsize=9, fontweight='bold', color='white')
+            # ── (F) START – special layout ────────────────────
+            if (r, c) == START:
+                best_act = np.argmax(q_table[state_to_idx((r, c))])
+                txt(ax, cx, cy + 0.22, f'V={val:.1f}', fs=10, fw='bold')
+                txt(ax, cx, cy - 0.03, 'START',        fs=8,  col='#f8bbd0')
+                txt(ax, cx, cy - 0.26, arrow_sym[best_act], fs=14)
+                continue
 
-    # Jump labels
-    jfx, jfy = JUMP_FROM[1], GRID_ROWS - 1 - JUMP_FROM[0]
-    ax.text(jfx + 0.5, jfy + 0.50,
-            f"JUMP\n→[4,4]\n+5",
-            ha='center', va='center',
-            fontsize=8, color='white', fontweight='bold')
-
-    jtx, jty = JUMP_TO[1], GRID_ROWS - 1 - JUMP_TO[0]
-    ax.text(jtx + 0.5, jty + 0.32,
-            "LAND",
-            ha='center', va='center',
-            fontsize=7, color='white')
+            # ── (G) Normal cell ───────────────────────────────
+            best_act = np.argmax(q_table[state_to_idx((r, c))])
+            # Value sits above centre; arrow sits below centre
+            txt(ax, cx, cy + 0.18, f'{val:.1f}', fs=11, fw='bold')
+            txt(ax, cx, cy - 0.18, arrow_sym[best_act], fs=16)
 
     # ── Grid lines ────────────────────────────────────────────
     for i in range(GRID_COLS + 1):
-        ax.axvline(i, color='#444466', lw=0.5, zorder=0)
+        ax.plot([i, i], [0, H], color='#333355', lw=0.8, zorder=1)
     for j in range(GRID_ROWS + 1):
-        ax.axhline(j, color='#444466', lw=0.5, zorder=0)
+        ax.plot([0, W], [j, j], color='#333355', lw=0.8, zorder=1)
 
-    # ── Column / row headers ──────────────────────────────────
+    # ── Row / col headers ─────────────────────────────────────
     for c in range(GRID_COLS):
-        ax.text(c + 0.5, GRID_ROWS + 0.15, str(c + 1),
-                ha='center', va='bottom',
-                fontsize=11, color='#aaaacc', fontweight='bold')
+        ax.text(c + 0.5, H + 0.12, str(c + 1),
+                ha='center', va='bottom', fontsize=12,
+                color='#aaaacc', fontweight='bold')
     for r in range(GRID_ROWS):
-        ax.text(-0.15, GRID_ROWS - 1 - r + 0.5, str(r + 1),
-                ha='right', va='center',
-                fontsize=11, color='#aaaacc', fontweight='bold')
+        ax.text(-0.12, (GRID_ROWS - 1 - r) + 0.5, str(r + 1),
+                ha='right', va='center', fontsize=12,
+                color='#aaaacc', fontweight='bold')
 
     # ── Legend ────────────────────────────────────────────────
     legend_items = [
-        mpatches.Patch(color='#E91E63', label='Start [2,1]'),
-        mpatches.Patch(color='#FF9800', label='Jump From [2,4]'),
-        mpatches.Patch(color='#FF5722', label='Jump To [4,4] (+5)'),
-        mpatches.Patch(color='#2196F3', label='Terminal [5,5] (+10)'),
-        mpatches.Patch(color='#1a1a2e', label='Obstacle'),
+        mpatches.Patch(color='#880E4F', label='Start [2,1]'),
+        mpatches.Patch(color='#E65100', label='Jump From [2,4] (+5)'),
+        mpatches.Patch(color='#BF360C', label='Jump To  [4,4]'),
+        mpatches.Patch(color='#1565C0', label='Terminal  [5,5] (+10)'),
+        mpatches.Patch(color='#22223b', label='Obstacle'),
     ]
-    ax.legend(handles=legend_items, loc='upper left',
-              bbox_to_anchor=(0, -0.08), ncol=3,
-              framealpha=0.3, labelcolor='white',
-              facecolor='#2a2a3e', edgecolor='#555577', fontsize=9)
+    leg = ax.legend(handles=legend_items,
+                    loc='upper left', bbox_to_anchor=(0.0, -0.04),
+                    ncol=3, framealpha=0.4, labelcolor='white',
+                    facecolor='#2a2a3e', edgecolor='#555577', fontsize=9)
 
-    ax.set_xlim(0, GRID_COLS)
-    ax.set_ylim(0, GRID_ROWS)
+    ax.set_xlim(-0.25, W + 0.05)
+    ax.set_ylim(-0.35, H + 0.25)
     ax.set_aspect('equal')
     ax.axis('off')
     ax.set_title(title, color='white', fontsize=14,
-                 fontweight='bold', pad=15)
+                 fontweight='bold', pad=12)
 
     plt.tight_layout()
-    plt.savefig('grid_state_values.png', dpi=150, bbox_inches='tight',
+    plt.savefig('grid_state_values.png', dpi=160, bbox_inches='tight',
                 facecolor='#1e1e2e')
     plt.show()
     print("  Grid visualisation saved → grid_state_values.png")
@@ -473,27 +496,20 @@ def plot_rewards(rewards_dict):
 
 
 def print_q_table(agent):
-    """Pretty-print Q-table to console."""
-    print("\n" + "="*70)
-    print("  Q-TABLE  (rows=states 1-25, cols=N/S/E/W actions)")
-    print("="*70)
-    header = f"{'State':>10}  {'North':>8}  {'South':>8}  {'East':>8}  {'West':>8}  {'Best':>6}"
-    print(header)
-    print("-"*70)
+    """Cleaner Q-table output for reporting."""
+
+    print("\nQ-TABLE (State × Action Values)\n")
+
+    print(f"{'State':<8} {'N':>8} {'S':>8} {'E':>8} {'W':>8} {'Best':>6}")
+    print("-"*50)
+
     for s in range(N_STATES):
-        r, c     = idx_to_state(s)
-        q_row    = agent.q_table[s]
-        best     = ACTION_NAMES[np.argmax(q_row)]
-        tag = ""
-        if (r, c) == TERMINAL:  tag = " [TERM]"
-        if (r, c) in OBSTACLES: tag = " [WALL]"
-        if (r, c) == START:     tag = " [START]"
-        if (r, c) == JUMP_FROM: tag = " [JUMP→]"
-        if (r, c) == JUMP_TO:   tag = " [LAND]"
-        print(f"  [{r+1},{c+1}]{tag:8s}  "
-              f"{q_row[0]:>8.3f}  {q_row[1]:>8.3f}  "
-              f"{q_row[2]:>8.3f}  {q_row[3]:>8.3f}  {best:>6}")
-    print("="*70)
+        r, c = idx_to_state(s)
+        q = agent.q_table[s]
+        best = ACTION_NAMES[np.argmax(q)]
+
+        print(f"[{r+1},{c+1}]"
+              f"{q[0]:>8.2f}{q[1]:>8.2f}{q[2]:>8.2f}{q[3]:>8.2f}{best:>6}")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -561,7 +577,7 @@ def main():
     print("  TASK (c)+(d): Q-Table creation, multiple learning rates")
     print("=" * 70)
 
-    alphas       = [1.0, 0.7, 0.5, 0.3, 0.1]
+    alphas       = [1.0, 0.5, 0.1]
     rewards_dict = {}
 
     best_agent   = None
@@ -624,6 +640,37 @@ def main():
     print(f"  Total reward: {total}")
     print("\nDone.")
 
+    import time
+
+    def animate_policy(agent, env):
+        state = env.reset()
+        path = [state]
+
+        plt.ion()
+
+        for _ in range(20):
+            plt.clf()
+
+            grid = np.zeros((5, 5))
+            grid[state] = 1
+
+            plt.imshow(grid)
+            plt.title(f"Agent at {state}")
+
+            plt.draw()
+            plt.pause(0.5)
+
+            action = np.argmax(agent.q_table[state_to_idx(state)])
+            state, _, done = env.step(action)
+            path.append(state)
+
+            if done:
+                break
+
+        plt.ioff()
+        plt.show()
+
+        print("Path:", path)
 
 if __name__ == "__main__":
     main()
